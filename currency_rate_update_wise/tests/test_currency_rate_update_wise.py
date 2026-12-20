@@ -12,8 +12,6 @@ from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import common
 
-from ..models import res_currency_rate_provider_Wise as wise_mod
-
 _module_ns = "odoo.addons.currency_rate_update_wise"
 _provider_class = (
     _module_ns
@@ -126,36 +124,17 @@ class TestResCurrencyRateProviderWise(common.TransactionCase):
         ):
             self.wise_provider._get_supported_currencies()
 
-    def _warn_calls(self, today):
-        # Run the legacy-token check at a given date, return the logger mock.
+    def test_uuid_token_logs_no_warning(self):
+        # A UUID-format personal token is still the only kind Wise issues to
+        # many accounts: using it must not log any warning, neither while
+        # fetching rates nor at registry load. The date is pinned inside the
+        # former warning window (2026-08-01 / 2027-08-01) so the test keeps
+        # catching a reintroduced warning after that window has passed.
+        self.env.user.company_id.wise_api_key = "ca44a17e-9b28-4fb7-bcf7-9ba09340c26f"
         with (
-            mock.patch.object(wise_mod.fields.Date, "today", return_value=today),
-            mock.patch.object(wise_mod._logger, "warning") as warn,
+            mock.patch.object(fields.Date, "today", return_value=date(2026, 8, 1)),
+            mock.patch(_retrieve, return_value=[]),
+            self.assertNoLogs(_module_ns, level="WARNING"),
         ):
-            self.wise_provider._wise_warn_legacy_tokens()
-        return warn
-
-    def test_legacy_uuid_token_warning(self):
-        # UUID token, on/after JWT availability -> warning.
-        self.env.user.company_id.wise_api_key = "ca44a17e-9b28-4fb7-bcf7-9ba09340c26f"
-        self.assertTrue(self._warn_calls(date(2026, 8, 1)).called)
-
-    def test_no_warning_before_jwt_availability(self):
-        # UUID token, before JWT is available -> no warning (not actionable).
-        self.env.user.company_id.wise_api_key = "ca44a17e-9b28-4fb7-bcf7-9ba09340c26f"
-        self.assertFalse(self._warn_calls(date(2026, 7, 15)).called)
-
-    def test_no_warning_after_window(self):
-        # UUID token, after the migration window closed -> no warning.
-        self.env.user.company_id.wise_api_key = "ca44a17e-9b28-4fb7-bcf7-9ba09340c26f"
-        self.assertFalse(self._warn_calls(date(2027, 8, 1)).called)
-
-    def test_no_warning_without_token(self):
-        # No key configured -> no warning.
-        self.env.user.company_id.wise_api_key = False
-        self.assertFalse(self._warn_calls(date(2026, 8, 1)).called)
-
-    def test_no_warning_for_jwt_token(self):
-        # A JWT-format token is the target format -> no warning.
-        self.env.user.company_id.wise_api_key = "eyJhbGci.eyJzdWIi.sig"
-        self.assertFalse(self._warn_calls(date(2026, 8, 1)).called)
+            self.wise_provider._obtain_rates("USD", ["EUR"], self.today, self.today)
+            self.CurrencyRateProvider._register_hook()
